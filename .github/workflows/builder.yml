@@ -1,0 +1,60 @@
+name: Build Windows Native EXE
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Cargo.toml
+        id: locate
+        shell: pwsh
+        run: |
+          $manifest = Get-ChildItem -Path "${{ github.workspace }}" -Filter "Cargo.toml" -Recurse -File | Select-Object -First 1
+          if (-not $manifest) {
+            Write-Host "Files currently in repository:"
+            Get-ChildItem -Path "${{ github.workspace }}" -Recurse | ForEach-Object { Write-Host $_.FullName }
+            Write-Error "Cargo.toml is missing from the repository. Please upload Cargo.toml and the src/ folder to GitHub."
+            exit 1
+          }
+          $cargoDir = $manifest.Directory.FullName.Replace('\', '/')
+          Write-Host "Found Cargo project at: $cargoDir"
+          "cargo_dir=$cargoDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ steps.locate.outputs.cargo_dir }}/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Run unit tests
+        working-directory: ${{ steps.locate.outputs.cargo_dir }}
+        run: cargo test --verbose
+
+      - name: Build release Windows EXE
+        working-directory: ${{ steps.locate.outputs.cargo_dir }}
+        run: cargo build --release --verbose
+
+      - name: Upload OutlookEmailAutomator.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OutlookEmailAutomator-Windows-EXE
+          path: ${{ steps.locate.outputs.cargo_dir }}/target/release/OutlookEmailAutomator.exe
+          if-no-files-found: error
